@@ -354,7 +354,9 @@ end
 -- base route finishes, without this quest's own detour (net gain, review 2026-11-23).
 function E.DungeonPlan(model, playerLevel, cfg, noRoute, shared)
     local run = model.run
-    local tkill = run.T / max(1, run.n)
+    -- seconds per kill more (catch-up next to the route, the quest's own detour, a later run's off-route spawns):
+    -- the run's fighting only, no walk and no boss (user 2026-11-29; build wing_fight)
+    local tkill = (run.fs or run.T) / max(1, run.fn or run.n)
     local share = run.inner or 0
     local plan = { opts = {} }
     plan.rx, plan.levelCut = E.RunXP(run, playerLevel, cfg.partyMax)
@@ -409,6 +411,8 @@ function E.DungeonPlan(model, playerLevel, cfg, noRoute, shared)
     for _, e in ipairs(pend) do
         -- spawns not reached yet: the quest's own detour already counted its spawns (review 2026-11-23)
         local off = max(0, e.obj.dWing - e.obj.dRoute - (shared and 0 or (e.obj.dDetour or 0)))
+        -- used again in the same run (objects that come back within a run, user 2026-11-29)
+        if e.obj.respawnInRun then off = math.huge end
         local k = min(off, e.rest / e.p) -- expected kills (no rounding up)
         T, X = T + k * tkill, X + k * e.kxp
         local left = e.rest - k * e.p
@@ -417,6 +421,8 @@ function E.DungeonPlan(model, playerLevel, cfg, noRoute, shared)
         local offAll = e.obj.dWing - e.obj.dRoute
         offT, offX = offT + offAll * tkill, offX + offAll * e.kxp
     end
+    -- at most two runs, except the Tier 0.5 chain and the Upper Blackrock Spire key (rec.uc; user 2026-11-29)
+    if not model.uncapped then more = min(more, 1) end
     if more > 0 then
         T = T + more * (run.T + travelTime() + offT)
         X = X + more * (plan.rx + offX)

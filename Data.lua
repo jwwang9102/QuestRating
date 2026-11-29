@@ -393,7 +393,7 @@ function D.BuildModel(questId)
             index = i, kind = KIND[o.k] or "event", fromObject = o.k == 4, N = o.n, countSource = o.cs,
             p = (QR.Drops and QR.Drops.ObjectiveP(o)) or o.p, pUnknown = o.pu == 1, S = o.S, A = o.A, d = o.d, mobLevel = o.lv, rank = RANK[o.r] or "normal",
             synthetic = o.sy == 1, src = o.src, center = point(o.c), group = o.g, item = o.i, rs = o.rs,
-            dRoute = o.dr or 0, dDetour = o.dd or 0, dWing = o.dw, dMult = o.dm, out = o.ox, levelUnknown = o.lu == 1, multiDrop = o.md == 1, altPer = o.ap, presence = o.pr, campWalk = o.cw, trash = o.tr, offRoute = o.di == 1, both = o.bf,
+            dRoute = o.dr or 0, dDetour = o.dd or 0, dWing = o.dw, dMult = o.dm, respawnInRun = o.rir == 1, out = o.ox, levelUnknown = o.lu == 1, multiDrop = o.md == 1, altPer = o.ap, presence = o.pr, campWalk = o.cw, trash = o.tr, offRoute = o.di == 1, both = o.bf,
             perLoot = o.mc, -- items per loot (the build's LOOT_COUNT: a termite mound gives several)
             incidental = o.inc, -- 1 a random drop, 2 the item that starts the quest: not farmed (the build's random_drop)
             raw = o, -- the build's record (DropTrack.lua: measured counts behind the chance)
@@ -462,17 +462,20 @@ function D.BuildModel(questId)
 
     -- dungeon quest: the normal run of its wing(s) (Generated.lua QR_GEN.wing, user 2026-11-23)
     if rec.wd and QR_GEN.wing then
-        local run = { wings = rec.wd, need = rec.dn, T = 0, n = 0, kills = {}, shares = {},
+        local run = { wings = rec.wd, need = rec.dn, T = 0, n = 0, fs = 0, fn = 0, kills = {}, shares = {},
                       detourYards = rec.dt and rec.dt.y or 0, detourKills = rec.dt and rec.dt.k or {} }
         for _, k in ipairs(rec.wd) do
             local w = QR_GEN.wing[k]
             if not w then run = nil; break end
             run.T, run.n = run.T + w.t, run.n + (w.n or 0)
+            -- fighting only (no walk, no boss): the time of a kill more next to the route (user 2026-11-29)
+            run.fs, run.fn = run.fs + (w.fs or w.t), run.fn + (w.fn or w.n or 0)
             run.kills[#run.kills + 1] = w.k
             run.shares[#run.shares + 1] = w.s  -- kill XP each member gets inside (group share x Forever factor)
             run.inner = run.inner or w.s
         end
         model.run = run
+        model.uncapped = rec.uc == 1 -- more than two runs allowed (Tier 0.5, UBRS key)
         -- the run is needed (anyIn) and still to do (insideLeft): an objective inside the run or inside the
         -- dungeon off the route (offRoute), or a quest turned in (rec.af) / taken (rec.at) inside. Mirror of the
         -- build's anyin.

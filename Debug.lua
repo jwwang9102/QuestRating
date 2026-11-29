@@ -44,6 +44,7 @@ local function debugQuest(questId)
         for _, k in ipairs(run.wings) do names[#names + 1] = QR.Data.WingName(k) end
         out("副本：%s  一輪 %.0f 秒  擊殺 %d 隻  每人每輪經驗 %.0f（每隻 ×%s）", table.concat(names, "+"), run.T, run.n,
             est.runXP or 0, f2(run.inner))
+        out("多殺一隻 %.1f 秒（一輪扣掉走路和首領，除以 %d 隻小怪）", (run.fs or run.T) / math.max(1, run.fn or run.n), run.fn or run.n)
         out("路線完成比例 %s  補打方式 %s  補打 %.0f 秒  輪數 %.2f  全隊需求 %s  已打過一輪=%s", f2(est.frac),
             tostring(est.mode or "-"), est.catchT or 0, est.runs or 0, tostring(run.need or "-"), tostring(m.runDone or false))
         out("自己的繞路 %.0f 秒、經驗 %.0f（路程 %d 碼）", est.plan and est.plan.detT or 0, est.plan and est.plan.detX or 0,
