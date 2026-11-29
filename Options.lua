@@ -101,6 +101,29 @@ local function build(panel, noTitle)
     y = keyBox(panel, L.OPT_TRACKER_REASONS, "trackerReasons", y, 0, 2)
     y = checkbox(panel, L.OPT_SHOW_TOOLTIP, "showTooltip", y)
     y = checkbox(panel, L.OPT_SHOW_DROPRATE, "showDropRate", y)
+    y = checkbox(panel, L.OPT_AUTO_DROP_FIX, "autoDropFix", y)
+    -- the drop-rate report and clearing your drop counts (DropReport.lua, DropTrack.lua)
+    local rep = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    rep:SetSize(150, 22)
+    rep:SetPoint("TOPLEFT", 20, y)
+    rep:SetText(L.OPT_DROP_REPORT)
+    rep:SetScript("OnClick", function() if QR.DropReport then QR.DropReport.Toggle() end end)
+    local clr = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
+    clr:SetSize(130, 22)
+    clr:SetPoint("LEFT", rep, "RIGHT", 8, 0)
+    clr:SetText(L.OPT_DROP_CLEAR)
+    clr:SetScript("OnClick", function()
+        StaticPopupDialogs.QUESTRATING_DROP_CLEAR = StaticPopupDialogs.QUESTRATING_DROP_CLEAR or {
+            text = L.DROP_CLEAR_CONFIRM, button1 = YES, button2 = NO, timeout = 0, whileDead = true, hideOnEscape = true,
+            OnAccept = function()
+                if QR.Drops then QR.Drops.Clear() end
+                if QR.DropReport and QR.DropReport.Refresh then pcall(QR.DropReport.Refresh) end
+                QR.Print(L.DROP_CLEARED)
+            end,
+        }
+        StaticPopup_Show("QUESTRATING_DROP_CLEAR")
+    end)
+    y = y - 30
     y = checkbox(panel, L.OPT_RATE_ABOVE_RANGE, "rateAboveRange", y)
     y = keyBox(panel, L.OPT_LOG_WIDTH, "questLogExtraWidth", y, 0, 400)
     y = y - 10

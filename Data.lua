@@ -182,6 +182,9 @@ end
 
 -- Drop chance of a quest item from one mob in percent (ForeverDB), or nil.
 function D.DropRate(itemID, npcID)
+    -- measured counts merged by the build, with your own counts / the correction (DropTrack.lua)
+    local p = QR.Drops and QR.Drops.PairInfo(itemID, npcID)
+    if p then return p * 100 end
     local list = QR_GEN.drop and QR_GEN.drop[itemID]
     if not list then return nil end
     for i = 1, #list - 1, 2 do
@@ -388,11 +391,12 @@ function D.BuildModel(questId)
     for i, o in ipairs(rec.o or {}) do
         local obj = {
             index = i, kind = KIND[o.k] or "event", fromObject = o.k == 4, N = o.n, countSource = o.cs,
-            p = o.p, pUnknown = o.pu == 1, S = o.S, A = o.A, d = o.d, mobLevel = o.lv, rank = RANK[o.r] or "normal",
+            p = (QR.Drops and QR.Drops.ObjectiveP(o)) or o.p, pUnknown = o.pu == 1, S = o.S, A = o.A, d = o.d, mobLevel = o.lv, rank = RANK[o.r] or "normal",
             synthetic = o.sy == 1, src = o.src, center = point(o.c), group = o.g, item = o.i, rs = o.rs,
             dRoute = o.dr or 0, dDetour = o.dd or 0, dWing = o.dw, dMult = o.dm, out = o.ox, levelUnknown = o.lu == 1, multiDrop = o.md == 1, altPer = o.ap, presence = o.pr, campWalk = o.cw, trash = o.tr, offRoute = o.di == 1, both = o.bf,
             perLoot = o.mc, -- items per loot (the build's LOOT_COUNT: a termite mound gives several)
             incidental = o.inc, -- 1 a random drop, 2 the item that starts the quest: not farmed (the build's random_drop)
+            raw = o, -- the build's record (DropTrack.lua: measured counts behind the chance)
         }
         local lo = liveFor(i, o.n)
         obj.liveMatched = lo ~= nil

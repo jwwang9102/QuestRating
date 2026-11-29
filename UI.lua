@@ -282,12 +282,13 @@ local function hookDropRates(questieDB)
     local orig = questieDB.GetItemDroprate
     if type(orig) ~= "function" then warnOnce("QuestieDB.GetItemDroprate", "missing"); return end
     questieDB.GetItemDroprate = function(itemId, npcId, ...)
-        local r = orig(itemId, npcId, ...)
-        if (type(r) ~= "table" or not r[1]) and QR.Cfg().showDropRate then
+        -- ours first (user 2026-11-28: measured Forever counts; Questie's Wowhead Classic rates of quest-only
+        -- items count kills without the quest and run far too low), Questie's where we have none
+        if QR.Cfg().showDropRate then
             local p = D.DropRate(itemId, npcId)
             if p then return { p, "questrating" } end
         end
-        return r
+        return orig(itemId, npcId, ...)
     end
 end
 
@@ -619,7 +620,16 @@ local function addDropLines(tt, data)
             if p and (obj.N or 1) > 0 then
                 local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(obj.item)) or ("item " .. obj.item)
                 local progress = obj.needed and string.format("%d/%d ", obj.needed - obj.N, obj.needed) or ""
-                tt:AddLine(string.format("   %s%s  |cFF999999[%s%%]|r", progress, name, dropText(p)), 1, 1, 1)
+                local G, K, before
+                if QR.Drops then _, G, K, before = QR.Drops.PairInfo(obj.item, npcId) end
+                local extra = ""
+                if K and K >= 1 then
+                    extra = string.format(L.DROP_MEASURED_TAG, G, K)
+                    if before and before > 0 and math.abs(before * 100 - p) >= 5 then
+                        extra = extra .. string.format(L.DROP_BEFORE_TAG, dropText(before * 100))
+                    end
+                end
+                tt:AddLine(string.format("   %s%s  |cFF999999[%s%%%s]|r", progress, name, dropText(p), extra), 1, 1, 1)
             end
         end
     end

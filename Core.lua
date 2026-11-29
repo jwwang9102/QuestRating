@@ -51,6 +51,7 @@ QR.DEFAULTS = {
     trackerReasons = 0,     -- reasons in the tag: 0 none (default: they are in the hover tooltip), 1, 2
     showTooltip = true,     -- QuestRating tooltip when hovering a tracker line
     showDropRate = true,    -- drop % on objective lines of unit tooltips
+    autoDropFix = true,     -- apply the correction your own drop counts show is needed (DropTrack.lua, user 2026-11-28)
     questLogExtraWidth = 120, -- pixels added to the world map's quest log (0 = Blizzard's width)
 }
 

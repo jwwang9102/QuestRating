@@ -15,11 +15,13 @@ Data\Generated.lua
 Data\Names_zhTW.lua
 Data\XPUnverified.lua
 Data.lua
+DropTrack.lua
 Gear.lua
 Rating.lua
 UI.lua
 MapUI.lua
 Blizzard.lua
 Options.lua
+DropReport.lua
 Panel.lua
 Debug.lua

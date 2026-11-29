@@ -178,6 +178,21 @@ SlashCmdList.QUESTRATING = function(msg)
         if not QR.dropTrace then QR.Print("drop: no map icon tooltip rendered since login"); return end
         QR.Print("drop: last map icon tooltip")
         for _, line in ipairs(QR.dropTrace) do out("%s", line) end
+    elseif cmd == "dropcheck" then
+        -- the client APIs drop recording relies on (a /run would raise the "dangerous scripts" prompt, whose
+        -- protected call another addon's taint can block); with a corpse targeted, what CanLootUnit says about it
+        local function has(f) return f ~= nil and "yes" or "NO" end
+        QR.Print("dropcheck: CanLootUnit %s, issecretvalue %s, UnitIsTapDenied %s, GetLootSourceInfo %s",
+            has(CanLootUnit), has(_G.issecretvalue), has(UnitIsTapDenied), has(GetLootSourceInfo))
+        local guid = UnitGUID("target")
+        if guid and CanLootUnit then
+            local ok, a, b = pcall(CanLootUnit, guid)
+            out("target %s dead=%s: CanLootUnit -> %s, %s", UnitName("target") or "?", tostring(UnitIsDead("target")),
+                ok and tostring(a) or ("error " .. tostring(a)), tostring(b))
+        end
+    elseif cmd == "drops" then
+        if QR.disabled then QR.Print(L.MSG_DISABLED, "-"); return end
+        if QR.DropReport then QR.DropReport.Toggle() end
     elseif cmd == "" and QR.Panel then
         QR.Panel.Toggle()
         QR.Print(L.MSG_HELP)
