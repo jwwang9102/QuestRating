@@ -9,12 +9,17 @@ local _, QR = ...
 --    log still needed an item it drops, that you then looted (the item's count in the window) or that the game
 --    says has no loot (CanLootUnit). Corpses you did not loot, or that others took, are dropped, not counted as
 --    zeros (review 2026-11-28). Solo and party counts are kept apart; dungeons are not recorded.
--- 2. Your counts are added to the pair's counts: p = (G + g + M x fallback) / (K + k + M), and an objective's chance
---    is re-weighted over its camp's creatures (Generated cm = { npc, spawn points, ... }).
+-- 2. Your counts change a pair only when they disagree with the data beyond the errors (user 2026-11-28): an exact
+--    binomial tail under 0.5 % and a gap over 2.58 combined errors (your counts' and the data's measured kills').
+--    Too few drops are tested against at most 95 % (a guaranteed drop survives a miss or two); too many need two
+--    drops. Once in, they stay until the gap falls under 5 % / 1.64 errors. Then they are added to the pair's
+--    counts: p = (G + g + M x fallback) / (K + k + M). Inside the errors the data stands (and the group's
+--    correction, 3., unless your counts contradict the corrected value).
+--    An objective's chance is re-weighted over its camp's creatures (Generated cm = { npc, spawn points, ... }).
 -- 3. A check per (basis x band) whether the data still needs a correction: your drops against the expected ones
---    over the pairs you recorded; with 8+ pairs, 30+ expected drops and a 95 % interval (bootstrap over the pairs)
---    without 1, the shrunk ratio is applied to the pairs of that group you did not record (setting autoDropFix,
---    on by default). It is switched off again after two checks in a row whose interval holds 1.
+--    over the pairs you recorded; with 8+ pairs, 30+ expected drops and a 95 % interval (bootstrap over the pairs,
+--    widened by the data's own error) without 1, the shrunk ratio is applied to the group's pairs whose own counts
+--    are not in (setting autoDropFix, on by default). It is switched off again after two checks in a row whose interval holds 1.
 
 local DT = {}
 QR.Drops = DT
@@ -62,6 +67,60 @@ end
 -- the fallback's weight: M kills, at least one expected drop for rare items (make_drop_measured.py)
 local function weight(r) return r.pr > 0 and math.max(M, 1 / r.pr) or M end
 local function offline(r) local m = weight(r); return math.min(1, (r.G + m * r.pr) / (r.K + m)) end
+-- the data's own error on p: binomial error of its measured kills (the fallback part counts as fixed), with p
+-- kept off 0 and 1 so that 3/3 is not taken as exact (review 2026-11-28)
+local function dataVar(r)
+    if r.K <= 0 then return 0 end
+    local m = weight(r)
+    local pv = (r.G + m * r.pr + 0.5) / (r.K + m + 1)
+    return r.K * pv * (1 - pv) / (r.K + m) ^ 2
+end
+
+-- P(X <= g), X ~ Binomial(k, p), exact (log space: no underflow for large k)
+local function cdf(g, k, p)
+    if g < 0 then return 0 end
+    if g >= k or p <= 0 then return 1 end
+    if p >= 1 then return 0 end
+    local lq, step = math.log(1 - p), math.log(p / (1 - p))
+    local lp = k * lq
+    local s = math.exp(lp)
+    for j = 0, g - 1 do
+        lp = lp + math.log((k - j) / (j + 1)) + step
+        s = s + math.exp(lp)
+    end
+    return math.min(1, s)
+end
+
+-- Whether your g drops in k kills disagree with the chance p beyond both errors (user 2026-11-28): an exact binomial
+-- tail (guards small samples) and the gap against the combined error of your counts and the data's.
+-- Too few drops: tested against at most 95 %, so a guaranteed drop is not lowered by a miss or two (user: one
+-- miss must not turn a one-run dungeon into two). Too many: two drops at least, so one lucky drop never counts.
+local STRICT = { a = 0.005, z = 2.576 } -- to start using your counts
+local LOOSE = { a = 0.05, z = 1.645 }   -- to keep using them (no flapping at the edge, review 2026-11-28)
+local function disagrees(r, g, k, p, t)
+    if not k or k <= 0 then return false end
+    local vd = dataVar(r)
+    local pl = math.min(p, 0.95)
+    if g < k * pl then
+        return cdf(g, k, pl) < t.a and k * pl - g - 0.5 > t.z * math.sqrt(k * pl * (1 - pl) + k * k * vd)
+    elseif g > k * p then
+        return g >= 2 and 1 - cdf(g - 1, k, p) < t.a and g - k * p - 0.5 > t.z * math.sqrt(k * p * (1 - p) + k * k * vd)
+    end
+    return false
+end
+
+-- whether your counts are in this pair (kept on your record, re-decided on each kill)
+local function used(r, s)
+    if not s or (s.k or 0) <= 0 then return false end
+    if s.use == nil then s.use = disagrees(r, s.g or 0, s.k, offline(r), STRICT) end
+    return s.use
+end
+local function decide(r, s)
+    if s and (s.k or 0) > 0 then
+        s.use = disagrees(r, s.g or 0, s.k, offline(r), s.use and LOOSE or STRICT)
+    end
+end
+
 local function band(p) return p < 0.15 and 1 or (p < 0.5 and 2 or 3) end
 local function groupOf(r) -- nil: a near-certain drop (95 %+), never corrected (review 2026-11-28)
     if offline(r) >= 0.95 then return nil end
@@ -79,18 +138,23 @@ local function factor(g)
     return st and st.on and st.applied or 1
 end
 
--- The chance of one pair now: your counts added, else the group's correction. Returns p, measured G, K (yours
--- included), the ForeverDB chance before (0 none), whether your counts are in.
+-- The chance of one pair now: your counts added where they disagree with the data, else the group's correction.
+-- Returns p, measured G, K (yours included when used), the ForeverDB chance before (0 none), whether your counts
+-- are in, your drops and kills (recorded, used or not).
 function DT.PairInfo(item, npc)
     local pt = pairsOf(item)
     local r = pt and pt[npc]
     if not r then return nil end
     local s = ownSolo(item, npc)
-    if s and (s.k or 0) > 0 then
+    local g, k = s and s.g or 0, s and s.k or 0
+    if used(r, s) then
         local m = weight(r)
-        return math.min(1, (r.G + (s.g or 0) + m * r.pr) / (r.K + s.k + m)), r.G + (s.g or 0), r.K + s.k, r.o, true
+        return math.min(1, (r.G + g + m * r.pr) / (r.K + k + m)), r.G + g, r.K + k, r.o, true, g, k
     end
-    return math.min(1, offline(r) * factor(groupOf(r))), r.G, r.K, r.o, false
+    -- the group's correction, unless your own counts here contradict it (review 2026-11-28)
+    local p, f = offline(r), factor(groupOf(r))
+    if f ~= 1 and k > 0 and disagrees(r, g, k, math.min(1, p * f), STRICT) then f = 1 end
+    return math.min(1, p * f), r.G, r.K, r.o, false, g, k
 end
 
 -- An objective's chance (Data.lua BuildModel): the build's camp chance o.p scaled by the change of its creatures'
@@ -142,7 +206,8 @@ function DT.Recompute()
             if s and (s.k or 0) > 0 and g then
                 local list = byGroup[g] or {}
                 byGroup[g] = list
-                list[#list + 1] = { e = s.k * offline(r), g = s.g or 0, k = s.k, item = item, npc = npc }
+                list[#list + 1] = { e = s.k * offline(r), v = s.k ^ 2 * dataVar(r), g = s.g or 0, k = s.k,
+                                    item = item, npc = npc, off = used(r, s) }
             end
         end
     end
@@ -152,8 +217,8 @@ function DT.Recompute()
     local seen = {}
     for g, list in pairs(byGroup) do
         seen[g] = true
-        local E, G = 0, 0
-        for _, x in ipairs(list) do E, G = E + x.e, G + x.g end
+        local E, G, V = 0, 0, 0
+        for _, x in ipairs(list) do E, G, V = E + x.e, G + x.g, V + x.v end
         local ratio = E > 0 and G / E or 1
         local lo, hi = ratio, ratio
         if #list >= 2 and E > 0 then
@@ -169,6 +234,12 @@ function DT.Recompute()
             end
             table.sort(rs)
             lo, hi = rs[math.floor(BOOT * 0.025) + 1], rs[math.ceil(BOOT * 0.975)]
+        end
+        -- the data's own error on the expected drops, added to each side
+        if E > 0 and V > 0 then
+            local d = 1.96 * ratio * math.sqrt(V) / E
+            lo = math.max(0, ratio - math.sqrt((ratio - lo) ^ 2 + d ^ 2))
+            hi = ratio + math.sqrt((hi - ratio) ^ 2 + d ^ 2)
         end
         local off1 = lo > 1 or hi < 1
         local f = fix[g] or {}
@@ -188,13 +259,16 @@ function DT.Recompute()
         local applied = on and (1 + (ratio - 1) * #list / (#list + SHRINK)) or 1
         local old = groups[g]
         if not old or math.abs((old.applied or 1) - applied) > 0.05 * (old.applied or 1) or (old.on ~= on) then changed = true end
-        -- the pairs furthest from the data (for the report's tooltip)
+        -- the pairs furthest from the data, beyond the errors only (for the report's tooltip)
+        local offList = {}
+        for _, x in ipairs(list) do if x.off then offList[#offList + 1] = x end end
+        list = offList
         table.sort(list, function(a, b)
             return math.abs(math.log((a.g + 0.5) / (a.e + 0.5))) > math.abs(math.log((b.g + 0.5) / (b.e + 0.5)))
         end)
         local worst = {}
         for i = 1, math.min(3, #list) do worst[i] = { item = list[i].item, npc = list[i].npc, ratio = (list[i].g + 0.5) / (list[i].e + 0.5) } end
-        groups[g] = { n = #list, exp = E, got = G, ratio = ratio, lo = lo, hi = hi, on = on, eligible = eligible,
+        groups[g] = { n = #byGroup[g], exp = E, got = G, ratio = ratio, lo = lo, hi = hi, on = on, eligible = eligible,
                       applied = applied, worst = worst }
     end
     for g in pairs(groups) do if not seen[g] then groups[g] = nil; changed = true end end
@@ -307,6 +381,7 @@ local function record(d, got)
         r[key] = t
         t.k = t.k + 1
         if n > 0 then t.g, t.q = t.g + 1, t.q + n end
+        if key == "s" then local pt = pairsOf(item); if pt and pt[d.npc] then decide(pt[d.npc], t) end end
         if d.party > 1 then t.n = math.max(t.n or 0, d.party) end
         if before then
             local after = DT.PairInfo(item, d.npc)

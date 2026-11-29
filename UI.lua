@@ -620,8 +620,8 @@ local function addDropLines(tt, data)
             if p and (obj.N or 1) > 0 then
                 local name = (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(obj.item)) or ("item " .. obj.item)
                 local progress = obj.needed and string.format("%d/%d ", obj.needed - obj.N, obj.needed) or ""
-                local G, K, before
-                if QR.Drops then _, G, K, before = QR.Drops.PairInfo(obj.item, npcId) end
+                local G, K, before, used, g, k
+                if QR.Drops then _, G, K, before, used, g, k = QR.Drops.PairInfo(obj.item, npcId) end
                 local extra = ""
                 if K and K >= 1 then
                     extra = string.format(L.DROP_MEASURED_TAG, G, K)
@@ -629,6 +629,9 @@ local function addDropLines(tt, data)
                         extra = extra .. string.format(L.DROP_BEFORE_TAG, dropText(before * 100))
                     end
                 end
+                -- your kills: included, or still inside the errors (shown from 5 kills on)
+                if used then extra = extra .. string.format(L.DROP_OWN_USED_TAG, g, k)
+                elseif k and k >= 5 then extra = extra .. string.format(L.DROP_OWN_WITHIN_TAG, g, k) end
                 tt:AddLine(string.format("   %s%s  |cFF999999[%s%%%s]|r", progress, name, dropText(p), extra), 1, 1, 1)
             end
         end
