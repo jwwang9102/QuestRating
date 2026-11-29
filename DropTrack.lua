@@ -10,15 +10,15 @@ local _, QR = ...
 --    says has no loot (CanLootUnit). Corpses you did not loot, or that others took, are dropped, not counted as
 --    zeros (review 2026-11-28). Solo and party counts are kept apart; dungeons are not recorded.
 -- 2. Your counts change a pair only when they disagree with the data beyond the errors (user 2026-11-28): an exact
---    binomial tail under 0.5 % and a gap over 2.58 combined errors (your counts' and the data's measured kills').
+--    binomial tail under 0.5 % and a gap over 2.58 binomial errors of your counts (the data's own error not counted).
 --    Too few drops are tested against at most 95 % (a guaranteed drop survives a miss or two); too many need two
 --    drops. Once in, they stay until the gap falls under 5 % / 1.64 errors. Then they are added to the pair's
 --    counts: p = (G + g + M x fallback) / (K + k + M). Inside the errors the data stands (and the group's
 --    correction, 3., unless your counts contradict the corrected value).
 --    An objective's chance is re-weighted over its camp's creatures (Generated cm = { npc, spawn points, ... }).
 -- 3. A check per (basis x band) whether the data still needs a correction: your drops against the expected ones
---    over the pairs you recorded; with 8+ pairs, 30+ expected drops and a 95 % interval (bootstrap over the pairs,
---    widened by the data's own error) without 1, the shrunk ratio is applied to the group's pairs whose own counts
+--    over the pairs you recorded; with 8+ pairs, 30+ expected drops and a 95 % interval (bootstrap over the pairs)
+--    without 1, the shrunk ratio is applied to the group's pairs whose own counts
 --    are not in (setting autoDropFix, on by default). It is switched off again after two checks in a row whose interval holds 1.
 
 local DT = {}
@@ -35,6 +35,7 @@ DT.BASIS = { "measured", "emulator", "wowhead", "database" } -- dropm basis 1-4 
 ---------------------------------------------------------------------------------------------
 local pairIndex = {} -- [item] = { [npc] = { G, K, pr, b, o } } | false
 local function pairsOf(item)
+    if item == nil then return nil end
     local t = pairIndex[item]
     if t == nil then
         t = false
@@ -67,15 +68,6 @@ end
 -- the fallback's weight: M kills, at least one expected drop for rare items (make_drop_measured.py)
 local function weight(r) return r.pr > 0 and math.max(M, 1 / r.pr) or M end
 local function offline(r) local m = weight(r); return math.min(1, (r.G + m * r.pr) / (r.K + m)) end
--- the data's own error on p: binomial error of its measured kills (the fallback part counts as fixed), with p
--- kept off 0 and 1 so that 3/3 is not taken as exact (review 2026-11-28)
-local function dataVar(r)
-    if r.K <= 0 then return 0 end
-    local m = weight(r)
-    local pv = (r.G + m * r.pr + 0.5) / (r.K + m + 1)
-    return r.K * pv * (1 - pv) / (r.K + m) ^ 2
-end
-
 -- P(X <= g), X ~ Binomial(k, p), exact (log space: no underflow for large k)
 local function cdf(g, k, p)
     if g < 0 then return 0 end
@@ -92,19 +84,19 @@ local function cdf(g, k, p)
 end
 
 -- Whether your g drops in k kills disagree with the chance p beyond both errors (user 2026-11-28): an exact binomial
--- tail (guards small samples) and the gap against the combined error of your counts and the data's.
+-- tail (guards small samples) and the gap against your counts' binomial error. The data's own error is not
+-- counted (user 2026-11-28).
 -- Too few drops: tested against at most 95 %, so a guaranteed drop is not lowered by a miss or two (user: one
 -- miss must not turn a one-run dungeon into two). Too many: two drops at least, so one lucky drop never counts.
 local STRICT = { a = 0.005, z = 2.576 } -- to start using your counts
 local LOOSE = { a = 0.05, z = 1.645 }   -- to keep using them (no flapping at the edge, review 2026-11-28)
 local function disagrees(r, g, k, p, t)
     if not k or k <= 0 then return false end
-    local vd = dataVar(r)
     local pl = math.min(p, 0.95)
     if g < k * pl then
-        return cdf(g, k, pl) < t.a and k * pl - g - 0.5 > t.z * math.sqrt(k * pl * (1 - pl) + k * k * vd)
+        return cdf(g, k, pl) < t.a and k * pl - g - 0.5 > t.z * math.sqrt(k * pl * (1 - pl))
     elseif g > k * p then
-        return g >= 2 and 1 - cdf(g - 1, k, p) < t.a and g - k * p - 0.5 > t.z * math.sqrt(k * p * (1 - p) + k * k * vd)
+        return g >= 2 and 1 - cdf(g - 1, k, p) < t.a and g - k * p - 0.5 > t.z * math.sqrt(k * p * (1 - p))
     end
     return false
 end
@@ -206,7 +198,7 @@ function DT.Recompute()
             if s and (s.k or 0) > 0 and g then
                 local list = byGroup[g] or {}
                 byGroup[g] = list
-                list[#list + 1] = { e = s.k * offline(r), v = s.k ^ 2 * dataVar(r), g = s.g or 0, k = s.k,
+                list[#list + 1] = { e = s.k * offline(r), g = s.g or 0, k = s.k,
                                     item = item, npc = npc, off = used(r, s) }
             end
         end
@@ -217,8 +209,8 @@ function DT.Recompute()
     local seen = {}
     for g, list in pairs(byGroup) do
         seen[g] = true
-        local E, G, V = 0, 0, 0
-        for _, x in ipairs(list) do E, G, V = E + x.e, G + x.g, V + x.v end
+        local E, G = 0, 0
+        for _, x in ipairs(list) do E, G = E + x.e, G + x.g end
         local ratio = E > 0 and G / E or 1
         local lo, hi = ratio, ratio
         if #list >= 2 and E > 0 then
@@ -234,12 +226,6 @@ function DT.Recompute()
             end
             table.sort(rs)
             lo, hi = rs[math.floor(BOOT * 0.025) + 1], rs[math.ceil(BOOT * 0.975)]
-        end
-        -- the data's own error on the expected drops, added to each side
-        if E > 0 and V > 0 then
-            local d = 1.96 * ratio * math.sqrt(V) / E
-            lo = math.max(0, ratio - math.sqrt((ratio - lo) ^ 2 + d ^ 2))
-            hi = ratio + math.sqrt((hi - ratio) ^ 2 + d ^ 2)
         end
         local off1 = lo > 1 or hi < 1
         local f = fix[g] or {}

@@ -284,9 +284,12 @@ local function hookDropRates(questieDB)
     questieDB.GetItemDroprate = function(itemId, npcId, ...)
         -- ours first (user 2026-11-28: measured Forever counts; Questie's Wowhead Classic rates of quest-only
         -- items count kills without the quest and run far too low), Questie's where we have none
-        if QR.Cfg().showDropRate then
-            local p = D.DropRate(itemId, npcId)
-            if p then return { p, "questrating" } end
+        -- guarded: Questie builds the whole unit tooltip in one call (its own lines and the party's, Blizzard's
+        -- native rows already hidden), so an error here would cost all of them; on any error Questie's rate is used
+        if itemId and npcId then
+            local ok, p = pcall(function() return QR.Cfg().showDropRate and D.DropRate(itemId, npcId) end)
+            if ok and p then return { p, "questrating" } end
+            if not ok then warnOnce("drop rate in Questie tooltip", p) end
         end
         return orig(itemId, npcId, ...)
     end
