@@ -9,7 +9,9 @@ local _, QR = ...
 --    log still needed an item it drops, that you then looted (the item's count in the window) or that the game
 --    says has no loot (CanLootUnit). Corpses you did not loot, or that others took, are dropped, not counted as
 --    zeros (review 2026-11-28). Solo and party counts are kept apart; dungeons are not recorded.
--- 2. Your counts change a pair only when they disagree with the data beyond the errors (user 2026-11-28): an exact
+-- 2. Your counts are pooled over an item's creatures whose data are the same (same counts, fallback and basis: the
+--    data cannot tell them apart; user 2026-11-29, 29 Winterspring kills split over three cats proved nothing).
+--    A pool changes its pairs only when it disagrees with the data beyond the errors (user 2026-11-28): an exact
 --    binomial tail under 0.5 % and a gap over 2.58 binomial errors of your counts (the data's own error not counted).
 --    Too few drops are tested against at most 95 % (a guaranteed drop survives a miss or two); too many need two
 --    drops. Once in, they stay until the gap falls under 5 % / 1.64 errors. Then they are added to the pair's
@@ -17,7 +19,7 @@ local _, QR = ...
 --    correction, 3., unless your counts contradict the corrected value).
 --    An objective's chance is re-weighted over its camp's creatures (Generated cm = { npc, spawn points, ... }).
 -- 3. A check per (basis x band) whether the data still needs a correction: your drops against the expected ones
---    over the pairs you recorded; with 8+ pairs, 30+ expected drops and a 95 % interval (bootstrap over the pairs)
+--    over the pools you recorded; with 8+ pools, 30+ expected drops and a 95 % interval (bootstrap over the pairs)
 --    without 1, the shrunk ratio is applied to the group's pairs whose own counts
 --    are not in (setting autoDropFix, on by default). It is switched off again after two checks in a row whose interval holds 1.
 
@@ -59,10 +61,26 @@ local function observations()
     return db.dropObs
 end
 
-local function ownSolo(item, npc)
-    local byNpc = observations()[item]
-    local r = byNpc and byNpc[npc]
-    return r and r.s
+-- creatures of one item whose data are the same share your counts (2.)
+local function poolKey(r) return string.format("%d|%d|%d|%d", r.G, r.K, math.floor(r.pr * 10000 + 0.5), r.b) end
+local function ownPool(item, r)
+    local pt, byNpc = pairsOf(item), observations()[item]
+    local g, k = 0, 0
+    if not (pt and byNpc) then return g, k end
+    local key = poolKey(r)
+    for npc, rec in pairs(byNpc) do
+        local o = pt[npc]
+        if rec.s and o and poolKey(o) == key then g, k = g + (rec.s.g or 0), k + (rec.s.k or 0) end
+    end
+    return g, k
+end
+-- whether a pool's counts are in: kept per item and pool, re-decided on each kill
+local function useFlags(item)
+    local db = QuestRatingDB
+    if type(db) ~= "table" then return {} end
+    if type(db.dropUse) ~= "table" then db.dropUse = {} end
+    db.dropUse[item] = db.dropUse[item] or {}
+    return db.dropUse[item]
 end
 
 -- the fallback's weight: M kills, at least one expected drop for rare items (make_drop_measured.py)
@@ -101,15 +119,19 @@ local function disagrees(r, g, k, p, t)
     return false
 end
 
--- whether your counts are in this pair (kept on your record, re-decided on each kill)
-local function used(r, s)
-    if not s or (s.k or 0) <= 0 then return false end
-    if s.use == nil then s.use = disagrees(r, s.g or 0, s.k, offline(r), STRICT) end
-    return s.use
+-- whether your pooled counts are in this pair
+local function used(item, r)
+    local g, k = ownPool(item, r)
+    if k <= 0 then return false end
+    local flags, key = useFlags(item), poolKey(r)
+    if flags[key] == nil then flags[key] = disagrees(r, g, k, offline(r), STRICT) end
+    return flags[key]
 end
-local function decide(r, s)
-    if s and (s.k or 0) > 0 then
-        s.use = disagrees(r, s.g or 0, s.k, offline(r), s.use and LOOSE or STRICT)
+local function decide(item, r)
+    local g, k = ownPool(item, r)
+    if k > 0 then
+        local flags, key = useFlags(item), poolKey(r)
+        flags[key] = disagrees(r, g, k, offline(r), flags[key] and LOOSE or STRICT)
     end
 end
 
@@ -132,14 +154,13 @@ end
 
 -- The chance of one pair now: your counts added where they disagree with the data, else the group's correction.
 -- Returns p, measured G, K (yours included when used), the ForeverDB chance before (0 none), whether your counts
--- are in, your drops and kills (recorded, used or not).
+-- are in, your drops and kills over the pool (recorded, used or not).
 function DT.PairInfo(item, npc)
     local pt = pairsOf(item)
     local r = pt and pt[npc]
     if not r then return nil end
-    local s = ownSolo(item, npc)
-    local g, k = s and s.g or 0, s and s.k or 0
-    if used(r, s) then
+    local g, k = ownPool(item, r)
+    if used(item, r) then
         local m = weight(r)
         return math.min(1, (r.G + g + m * r.pr) / (r.K + k + m)), r.G + g, r.K + k, r.o, true, g, k
     end
@@ -191,15 +212,18 @@ end
 function DT.Recompute()
     local byGroup = {}
     for item, byNpc in pairs(observations()) do
-        local pt = pairsOf(item)
+        local pt, seenPool = pairsOf(item), {}
         for npc, rec in pairs(byNpc) do
             local s, r = rec.s, pt and pt[npc]
             local g = r and groupOf(r)
-            if s and (s.k or 0) > 0 and g then
+            local key = r and poolKey(r)
+            if s and (s.k or 0) > 0 and g and not seenPool[key] then
+                seenPool[key] = true
+                local pg, pk = ownPool(item, r)
                 local list = byGroup[g] or {}
                 byGroup[g] = list
-                list[#list + 1] = { e = s.k * offline(r), g = s.g or 0, k = s.k,
-                                    item = item, npc = npc, off = used(r, s) }
+                list[#list + 1] = { e = pk * offline(r), g = pg, k = pk,
+                                    item = item, npc = npc, off = used(item, r) }
             end
         end
     end
@@ -367,7 +391,7 @@ local function record(d, got)
         r[key] = t
         t.k = t.k + 1
         if n > 0 then t.g, t.q = t.g + 1, t.q + n end
-        if key == "s" then local pt = pairsOf(item); if pt and pt[d.npc] then decide(pt[d.npc], t) end end
+        if key == "s" then local pt = pairsOf(item); if pt and pt[d.npc] then decide(item, pt[d.npc]) end end
         if d.party > 1 then t.n = math.max(t.n or 0, d.party) end
         if before then
             local after = DT.PairInfo(item, d.npc)
@@ -486,7 +510,7 @@ end
 
 -- Clear your counts (settings page).
 function DT.Clear()
-    if QuestRatingDB then QuestRatingDB.dropObs, QuestRatingDB.dropFix = {}, {} end
+    if QuestRatingDB then QuestRatingDB.dropObs, QuestRatingDB.dropFix, QuestRatingDB.dropUse = {}, {}, {} end
     wipe(groups)
     QR.InvalidateQuest()
 end
