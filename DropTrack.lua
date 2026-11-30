@@ -11,12 +11,13 @@ local _, QR = ...
 --    zeros (review 2026-11-28). Solo and party counts are kept apart; dungeons are not recorded.
 -- 2. Your counts are pooled over an item's creatures whose data are the same (same counts, fallback and basis: the
 --    data cannot tell them apart; user 2026-11-29, 29 Winterspring kills split over three cats proved nothing).
---    A pool changes its pairs only when it disagrees with the data beyond the errors (user 2026-11-28): an exact
---    binomial tail under 0.5 % and a gap over 2.58 binomial errors of your counts (the data's own error not counted).
---    Too few drops are tested against at most 95 % (a guaranteed drop survives a miss or two); too many need two
---    drops. Once in, they stay until the gap falls under 5 % / 1.64 errors. Then they are added to the pair's
---    counts: p = (G + g + M x fallback) / (K + k + M). Inside the errors the data stands (and the group's
---    correction, 3., unless your counts contradict the corrected value).
+--    A pool changes its pairs only when the gap to the data is larger than the error (user 2026-11-28/29: larger
+--    than one error, not several): |expected - got| - 0.5 > sqrt(k p (1 - p)), your counts' binomial error (the
+--    data's own error not counted). Too few drops are tested against at most 95 % and need three misses (a
+--    guaranteed drop survives a miss or two); too many need two drops. Once in, they stay until the gap falls
+--    under half an error. Then they are added to the pair's counts: p = (G + g + M x fallback) / (K + k + M).
+--    Inside the errors the data stands (and the group's correction, 3., unless your counts contradict the
+--    corrected value).
 --    An objective's chance is re-weighted over its camp's creatures (Generated cm = { npc, spawn points, ... }).
 -- 3. A check per (basis x band) whether the data still needs a correction: your drops against the expected ones
 --    over the pools you recorded; with 8+ pools, 30+ expected drops and a 95 % interval (bootstrap over the pairs)
@@ -78,7 +79,8 @@ end
 local function useFlags(item)
     local db = QuestRatingDB
     if type(db) ~= "table" then return {} end
-    if type(db.dropUse) ~= "table" then db.dropUse = {} end
+    -- flags decided under an older threshold are decided again (2: one error, user 2026-11-29)
+    if type(db.dropUse) ~= "table" or db.dropUseV ~= 2 then db.dropUse, db.dropUseV = {}, 2 end
     db.dropUse[item] = db.dropUse[item] or {}
     return db.dropUse[item]
 end
@@ -86,35 +88,20 @@ end
 -- the fallback's weight: M kills, at least one expected drop for rare items (make_drop_measured.py)
 local function weight(r) return r.pr > 0 and math.max(M, 1 / r.pr) or M end
 local function offline(r) local m = weight(r); return math.min(1, (r.G + m * r.pr) / (r.K + m)) end
--- P(X <= g), X ~ Binomial(k, p), exact (log space: no underflow for large k)
-local function cdf(g, k, p)
-    if g < 0 then return 0 end
-    if g >= k or p <= 0 then return 1 end
-    if p >= 1 then return 0 end
-    local lq, step = math.log(1 - p), math.log(p / (1 - p))
-    local lp = k * lq
-    local s = math.exp(lp)
-    for j = 0, g - 1 do
-        lp = lp + math.log((k - j) / (j + 1)) + step
-        s = s + math.exp(lp)
-    end
-    return math.min(1, s)
-end
-
--- Whether your g drops in k kills disagree with the chance p beyond both errors (user 2026-11-28): an exact binomial
--- tail (guards small samples) and the gap against your counts' binomial error. The data's own error is not
--- counted (user 2026-11-28).
--- Too few drops: tested against at most 95 %, so a guaranteed drop is not lowered by a miss or two (user: one
--- miss must not turn a one-run dungeon into two). Too many: two drops at least, so one lucky drop never counts.
-local STRICT = { a = 0.005, z = 2.576 } -- to start using your counts
-local LOOSE = { a = 0.05, z = 1.645 }   -- to keep using them (no flapping at the edge, review 2026-11-28)
+-- Whether your g drops in k kills differ from the chance p by more than the error (user 2026-11-29: "大於誤差", one
+-- binomial error of your counts; the data's own error is not counted, user 2026-11-28).
+-- Too few drops: tested against at most 95 % and three misses at least, so a guaranteed drop is not lowered by a
+-- miss or two (user: one miss must not turn a one-run dungeon into two). Too many: two drops at least, so one
+-- lucky drop never counts.
+local STRICT = { z = 1 }   -- to start using your counts
+local LOOSE = { z = 0.5 }  -- to keep using them (no flapping at the edge, review 2026-11-28)
 local function disagrees(r, g, k, p, t)
     if not k or k <= 0 then return false end
     local pl = math.min(p, 0.95)
     if g < k * pl then
-        return cdf(g, k, pl) < t.a and k * pl - g - 0.5 > t.z * math.sqrt(k * pl * (1 - pl))
+        return k - g >= 3 and k * pl - g - 0.5 > t.z * math.sqrt(k * pl * (1 - pl))
     elseif g > k * p then
-        return g >= 2 and 1 - cdf(g - 1, k, p) < t.a and g - k * p - 0.5 > t.z * math.sqrt(k * p * (1 - p))
+        return g >= 2 and g - k * p - 0.5 > t.z * math.sqrt(k * p * (1 - p))
     end
     return false
 end
